@@ -234,21 +234,41 @@ public class MessageProcessor {
 
         log.debug("开始处理消息队列，当前队列中有 {} 条消息", queueSize);
 
-        // 检查队列大小，如果超过最大限制，记录警告
+        // 检查队列健康状态
+        checkQueueHealth(queueSize);
+
+        // 批量处理消息
+        int processedCount = processBatchMessages();
+
+        // 记录处理结果
+        log.debug("本次处理了 {} 条消息，当前队列中剩余 {} 条消息",
+                processedCount, messageQueue.size());
+    }
+
+    /**
+     * 检查队列健康状态
+     *
+     * @param queueSize 当前队列大小
+     */
+    private void checkQueueHealth(int queueSize) {
         if (queueSize > maxQueueSize) {
-            log.warn("消息队列大小 ({}) 超过最大限制 ({})",
-                    queueSize, maxQueueSize);
-            // 标记队列状态为不健康
+            log.warn("消息队列大小 ({}) 超过最大限制 ({})", queueSize, maxQueueSize);
             queueHealthy = false;
         } else if (queueSize < maxQueueSize / 2) {
             // 队列恢复到一半以下，标记为健康
             queueHealthy = true;
         }
+    }
 
-        // 从队列中取出消息并处理
-        Message message;
-        int processedCount = 0;
+    /**
+     * 批量处理消息
+     *
+     * @return 处理的消息数量
+     */
+    private int processBatchMessages() {
         List<CompletableFuture<Message>> futures = new ArrayList<>();
+        int processedCount = 0;
+        Message message;
 
         // 使用批量处理模式
         while ((message = messageQueue.poll()) != null && processedCount < batchSize) {
@@ -264,21 +284,31 @@ public class MessageProcessor {
             }
         }
 
-        // 等待所有异步任务完成（可选，视实际需求调整）
-        if (!futures.isEmpty()) {
-            try {
-                CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
-                    .get(30, TimeUnit.SECONDS);
-                log.info("批量处理完成，处理了 {} 条消息", processedCount);
-            } catch (InterruptedException | ExecutionException | TimeoutException e) {
-                log.error("等待批量处理完成时发生异常: {}", e.getMessage());
-                Thread.currentThread().interrupt();
-            }
+        // 等待处理完成
+        waitForCompletion(futures, processedCount);
+
+        return processedCount;
+    }
+
+    /**
+     * 等待异步任务完成
+     *
+     * @param futures 异步任务列表
+     * @param processedCount 处理的消息数量
+     */
+    private void waitForCompletion(List<CompletableFuture<Message>> futures, int processedCount) {
+        if (futures.isEmpty()) {
+            return;
         }
 
-        // 记录当前队列状态
-        log.debug("本次处理了 {} 条消息，当前队列中剩余 {} 条消息",
-                processedCount, messageQueue.size());
+        try {
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .get(30, TimeUnit.SECONDS);
+            log.info("批量处理完成，处理了 {} 条消息", processedCount);
+        } catch (InterruptedException | ExecutionException | TimeoutException e) {
+            log.error("等待批量处理完成时发生异常: {}", e.getMessage());
+            Thread.currentThread().interrupt();
+        }
     }
 
     /**
@@ -372,6 +402,40 @@ public class MessageProcessor {
         stats.put("statsDuration", uptime.toString());
 
         return stats;
+    }
+
+    /**
+     * 等待消息处理完成
+     * 用于优雅关闭时等待当前消息处理完成
+     *
+     * @param timeoutMs 超时时间（毫秒）
+     * @return 是否在超时时间内完成
+     */
+    public boolean waitForCompletion(long timeoutMs) {
+        log.info("等待消息处理完成，超时时间: {}ms", timeoutMs);
+
+        long startTime = System.currentTimeMillis();
+        long endTime = startTime + timeoutMs;
+
+        while (System.currentTimeMillis() < endTime) {
+            // 检查队列是否为空
+            if (messageQueue.isEmpty()) {
+                log.info("消息队列已清空，等待完成");
+                return true;
+            }
+
+            try {
+                // 短暂等待后再次检查
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                log.warn("等待消息处理完成时被中断");
+                return false;
+            }
+        }
+
+        log.warn("等待消息处理完成超时，队列中还有 {} 条消息", messageQueue.size());
+        return false;
     }
 
     /**

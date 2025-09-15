@@ -165,7 +165,7 @@ public class HspLisHl7ClientApplication {
         // 注册JVM关闭钩子，用于优雅关闭
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             log.info("正在关闭应用程序...");
-            // TODO: 在这里添加必要的清理代码
+            performGracefulShutdown(context, deviceManager, messageProcessor);
         }));
     }
 
@@ -222,6 +222,86 @@ public class HspLisHl7ClientApplication {
         serverThread.setDaemon(true);
         serverThread.start();
         log.info("单实例检测服务已启动");
+    }
+
+    /**
+     * 执行优雅关闭
+     *
+     * @param context Spring应用上下文
+     * @param deviceManager 设备管理器
+     * @param messageProcessor 消息处理器
+     */
+    private static void performGracefulShutdown(ConfigurableApplicationContext context, 
+                                               DeviceManager deviceManager, 
+                                               MessageProcessor messageProcessor) {
+        final long shutdownTimeoutMs = 30000; // 30秒超时
+        long startTime = System.currentTimeMillis();
+        
+        try {
+            log.info("开始执行优雅关闭流程...");
+            
+            // 1. 停止接收新的消息和连接
+            log.info("正在停止设备连接...");
+            if (deviceManager != null) {
+                try {
+                    deviceManager.stopAllDevices();
+                    log.info("所有设备连接已停止");
+                } catch (Exception e) {
+                    log.error("停止设备连接时发生错误: {}", e.getMessage(), e);
+                }
+            }
+            
+            // 2. 等待当前消息处理完成
+            log.info("正在等待消息处理完成...");
+            if (messageProcessor != null) {
+                try {
+                    messageProcessor.waitForCompletion(10000); // 等待10秒
+                    log.info("消息处理已完成");
+                } catch (Exception e) {
+                    log.error("等待消息处理完成时发生错误: {}", e.getMessage(), e);
+                }
+            }
+            
+            // 3. 关闭线程池和异步任务
+            log.info("正在关闭线程池...");
+            try {
+                // 获取并关闭Spring的任务执行器
+                if (context.containsBean("taskExecutor")) {
+                    Object taskExecutor = context.getBean("taskExecutor");
+                    if (taskExecutor instanceof java.util.concurrent.ExecutorService) {
+                        java.util.concurrent.ExecutorService executor = (java.util.concurrent.ExecutorService) taskExecutor;
+                        executor.shutdown();
+                        if (!executor.awaitTermination(5000, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                            executor.shutdownNow();
+                        }
+                    }
+                }
+                log.info("线程池已关闭");
+            } catch (Exception e) {
+                log.error("关闭线程池时发生错误: {}", e.getMessage(), e);
+            }
+            
+            // 4. 关闭Spring应用上下文
+            log.info("正在关闭Spring应用上下文...");
+            try {
+                context.close();
+                log.info("Spring应用上下文已关闭");
+            } catch (Exception e) {
+                log.error("关闭Spring应用上下文时发生错误: {}", e.getMessage(), e);
+            }
+            
+            long elapsedTime = System.currentTimeMillis() - startTime;
+            log.info("优雅关闭流程完成，耗时: {}ms", elapsedTime);
+            
+        } catch (Exception e) {
+            log.error("优雅关闭过程中发生未预期的错误: {}", e.getMessage(), e);
+        } finally {
+            // 确保在超时情况下强制退出
+            long elapsedTime = System.currentTimeMillis() - startTime;
+            if (elapsedTime > shutdownTimeoutMs) {
+                log.warn("优雅关闭超时 ({}ms)，强制退出", elapsedTime);
+            }
+        }
     }
 
     /**

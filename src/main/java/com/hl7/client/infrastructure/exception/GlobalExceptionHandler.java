@@ -46,7 +46,7 @@ public class GlobalExceptionHandler {
      * @param ex 配置异常
      */
     public void handleConfigurationException(ConfigurationException ex) {
-        log.error("配置异常: [{}] {}", ex.getErrorCode(), ex.getMessage(), ex);
+        log.error("配置异常: {}", ex.getMessage(), ex);
         // 这里可以添加配置异常的特殊处理逻辑
     }
 

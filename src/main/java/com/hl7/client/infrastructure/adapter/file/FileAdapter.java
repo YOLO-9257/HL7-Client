@@ -2,14 +2,19 @@ package com.hl7.client.infrastructure.adapter.file;
 
 import com.hl7.client.domain.model.Device;
 import com.hl7.client.infrastructure.adapter.DeviceAdapter;
+import com.hl7.client.infrastructure.factory.AdapterType;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousFileChannel;
+import java.nio.channels.CompletionHandler;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
@@ -21,6 +26,8 @@ import java.util.stream.Stream;
  */
 @Slf4j
 @Component
+@AdapterType(value = {"FILE", "FOLDER", "DIRECTORY"}, priority = 40,
+            description = "文件适配器，支持从文件或目录中读取数据")
 public class FileAdapter implements DeviceAdapter {
 
     private Device device;
@@ -189,25 +196,104 @@ public class FileAdapter implements DeviceAdapter {
      * @param file 文件路径
      */
     private void processFile(Path file) {
+        // 使用异步文件读取
+        readFileAsync(file)
+            .thenAccept(content -> {
+                try {
+                    // 将内容放入队列
+                    fileContents.put(content);
+                    log.info("成功处理文件: {}", file);
+                } catch (InterruptedException e) {
+                    log.error("将文件内容放入队列被中断: {}", e.getMessage());
+                    Thread.currentThread().interrupt();
+                }
+            })
+            .thenRun(() -> {
+                // 处理完成后删除文件
+                try {
+                    Files.delete(file);
+                    log.debug("删除已处理文件: {}", file);
+                } catch (IOException e) {
+                    log.warn("删除文件 {} 失败: {}", file, e.getMessage());
+                }
+            })
+            .exceptionally(throwable -> {
+                log.error("异步处理文件 {} 失败: {}", file, throwable.getMessage());
+                return null;
+            });
+    }
+
+    /**
+     * 异步读取文件内容
+     *
+     * @param file 文件路径
+     * @return CompletableFuture包装的文件内容
+     */
+    private CompletableFuture<String> readFileAsync(Path file) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                // 等待文件写入完成
+                Thread.sleep(500);
+
+                // 检查文件大小，决定使用同步还是异步读取
+                long fileSize = Files.size(file);
+                if (fileSize > 1024 * 1024) { // 大于1MB使用异步读取
+                    return readLargeFileAsync(file).join();
+                } else {
+                    // 小文件使用同步读取
+                    List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+                    return String.join("\n", lines);
+                }
+            } catch (IOException e) {
+                throw new RuntimeException("读取文件失败: " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException("读取文件被中断: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    /**
+     * 异步读取大文件
+     *
+     * @param file 文件路径
+     * @return CompletableFuture包装的文件内容
+     */
+    private CompletableFuture<String> readLargeFileAsync(Path file) {
+        CompletableFuture<String> future = new CompletableFuture<>();
+
         try {
-            // 等待文件写入完成
-            Thread.sleep(500);
+            AsynchronousFileChannel fileChannel = AsynchronousFileChannel.open(file, StandardOpenOption.READ);
+            long fileSize = fileChannel.size();
+            ByteBuffer buffer = ByteBuffer.allocate((int) fileSize);
 
-            // 读取文件内容
-            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
-            String content = String.join("\n", lines);
+            fileChannel.read(buffer, 0, buffer, new CompletionHandler<Integer, ByteBuffer>() {
+                @Override
+                public void completed(Integer result, ByteBuffer attachment) {
+                    try {
+                        attachment.flip();
+                        String content = StandardCharsets.UTF_8.decode(attachment).toString();
+                        future.complete(content);
+                        fileChannel.close();
+                    } catch (IOException e) {
+                        future.completeExceptionally(e);
+                    }
+                }
 
-            // 将内容放入队列
-            fileContents.put(content);
-
-            // 处理完成后删除文件
-            Files.delete(file);
-            log.info("成功处理文件: {}", file);
+                @Override
+                public void failed(Throwable exc, ByteBuffer attachment) {
+                    try {
+                        fileChannel.close();
+                    } catch (IOException e) {
+                        log.warn("关闭文件通道失败: {}", e.getMessage());
+                    }
+                    future.completeExceptionally(exc);
+                }
+            });
         } catch (IOException e) {
-            log.error("处理文件 {} 失败: {}", file, e.getMessage());
-        } catch (InterruptedException e) {
-            log.error("处理文件被中断: {}", e.getMessage());
-            Thread.currentThread().interrupt();
+            future.completeExceptionally(e);
         }
+
+        return future;
     }
 }

@@ -6,6 +6,8 @@ import com.hl7.client.domain.service.DeviceService;
 import com.hl7.client.infrastructure.event.DeviceStatusChangeEvent;
 import com.hl7.client.infrastructure.persist.ConfigurationService;
 import com.hl7.client.infrastructure.util.SnowflakeIdGenerator;
+import com.hl7.client.infrastructure.validation.ValidationUtil;
+import com.hl7.client.infrastructure.event.EventPublisherService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
@@ -43,6 +45,7 @@ public class DeviceManager {
     private final DeviceService deviceService;
     private final ConfigurationService configurationService;
     private final ApplicationEventPublisher eventPublisher;
+    private final EventPublisherService eventPublisherService;
 
     // 设备存储
     private final Map<String, Device> devices = new ConcurrentHashMap<>();
@@ -56,10 +59,12 @@ public class DeviceManager {
     @Autowired
     public DeviceManager(DeviceService deviceService,
                          ConfigurationService configurationService,
-                         ApplicationEventPublisher eventPublisher) {
+                         ApplicationEventPublisher eventPublisher,
+                         EventPublisherService eventPublisherService) {
         this.deviceService = deviceService;
         this.configurationService = configurationService;
         this.eventPublisher = eventPublisher;
+        this.eventPublisherService = eventPublisherService;
     }
 
     /**
@@ -118,13 +123,9 @@ public class DeviceManager {
      * @throws IllegalArgumentException 当设备信息无效时抛出
      */
     public Device registerDevice(Device device) {
-        if (device == null) {
-            throw new IllegalArgumentException("设备信息不能为空");
-        }
-
-        if (!StringUtils.hasText(device.getName())) {
-            throw new IllegalArgumentException("设备名称不能为空");
-        }
+        // 使用ValidationUtil进行参数验证
+        ValidationUtil.validateNotNull(device, "设备信息");
+        ValidationUtil.validateNotNullOrEmpty(device.getName(), "设备名称");
 
         log.info("注册设备: {}", device.getName());
 
@@ -267,6 +268,33 @@ public class DeviceManager {
             log.error("连接设备 {} 时发生异常", device.getName(), e);
             return false;
         }
+    }
+
+    /**
+     * 停止所有设备连接
+     */
+    public void stopAllDevices() {
+        Collection<Device> deviceCollection = devices.values();
+        log.info("开始停止所有设备连接，共 {} 个设备", deviceCollection.size());
+
+        int successCount = 0;
+        int failureCount = 0;
+
+        for (Device device : deviceCollection) {
+            try {
+                if (DeviceStatus.CONNECTED == device.getStatus()) {
+                    disconnectDevice(device.getId());
+                    successCount++;
+                } else {
+                    log.debug("设备 {} 已处于断开状态，跳过", device.getName());
+                }
+            } catch (Exception e) {
+                log.error("停止设备 {} 时发生异常", device.getName(), e);
+                failureCount++;
+            }
+        }
+
+        log.info("批量停止设备完成，成功: {} 个，失败: {} 个", successCount, failureCount);
     }
 
     /**
@@ -435,6 +463,11 @@ public class DeviceManager {
         if (!newStatus.equals(oldStatus)) {
             eventPublisher.publishEvent(new DeviceStatusChangeEvent(
                 this, device, oldStatus, newStatus));
+
+            // 使用EventPublisherService发布标准化事件
+            eventPublisherService.publishDeviceStatusChanged(
+                this, device.getId(), device.getName(),
+                oldStatus.name(), newStatus.name());
         }
     }
 

@@ -3,6 +3,7 @@ package com.hl7.client.infrastructure.adapter.serial;
 import com.hl7.client.domain.model.Device;
 import com.hl7.client.infrastructure.adapter.common.AbstractCommunicationAdapter;
 import com.hl7.client.infrastructure.config.CommunicationConfig;
+import com.hl7.client.infrastructure.factory.AdapterType;
 import gnu.io.*;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -20,6 +21,8 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Component
+@AdapterType(value = {"SERIAL", "COM", "RS232"}, priority = 30,
+            description = "串口通信适配器，支持RS232/RS485串口通信")
 public class SerialPortAdapter extends AbstractCommunicationAdapter {
 
     private String portName;

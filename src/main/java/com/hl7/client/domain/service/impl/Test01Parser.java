@@ -289,11 +289,24 @@ public class Test01Parser implements MessageParser {
      */
     @Override
     public String checkMessageCompleteness(Message message) {
+        // 检查消息对象是否为null
+        if (message == null) {
+            return "ack"; // 消息为null，视为不完整
+        }
+
         String content = message.getRawContent();
+
+        // 检查内容是否为null或空
+        if (content == null || content.isEmpty()) {
+            return "ack"; // 内容为空，视为不完整
+        }
+
+
         // 检查消息是否以回车符结尾
         if (content.charAt(content.length() - 1) == 13) {
-            return null;
+            return null; // 消息完整
         }
-        return "ack";
+
+        return "ack"; // 消息不完整
     }
 }

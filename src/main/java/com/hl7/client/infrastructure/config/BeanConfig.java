@@ -30,6 +30,7 @@ import com.hl7.client.interfaces.window.MainFrame;
  * 3. 使用@Bean、@Lazy和@Primary手动创建MainFrame实例
  * 4. @Lazy使Spring容器在需要时才初始化MainFrame
  * 5. @Primary确保这个Bean作为MainFrame的主要实现被注入
+ * 6. 引入事件驱动架构进一步解耦组件间的直接依赖关系
  */
 @Configuration
 public class BeanConfig {

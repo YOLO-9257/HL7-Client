@@ -4,6 +4,7 @@ import com.hl7.client.application.MessageProcessor;
 import com.hl7.client.domain.model.Device;
 import com.hl7.client.domain.service.HL7MessageParser;
 import com.hl7.client.infrastructure.config.CommunicationConfig;
+import com.hl7.client.infrastructure.factory.AdapterType;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.*;
 import io.netty.channel.nio.NioEventLoopGroup;
@@ -28,6 +29,8 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Component
+@AdapterType(value = {"NETWORK_SERVER", "TCP_SERVER"}, priority = 20,
+            description = "Netty TCP服务器适配器，支持TCP服务器监听")
 public class NettyServerAdapter extends AbstractNettyAdapter {
 
     private Channel serverChannel;

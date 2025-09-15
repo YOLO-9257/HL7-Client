@@ -10,6 +10,9 @@ import com.hl7.client.domain.model.Message;
 import com.hl7.client.domain.model.MessageStatus;
 import com.hl7.client.domain.port.MessageProcessPort;
 import com.hl7.client.infrastructure.exception.MessageProcessingException;
+import com.hl7.client.infrastructure.exception.ValidationException;
+import com.hl7.client.infrastructure.exception.CommunicationException;
+import com.hl7.client.infrastructure.exception.ConfigurationException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -172,17 +175,27 @@ public class MessageProcessService implements MessageProcessPort {
             log.info("消息 {} 处理完成", message.getId());
 
             return message;
-        } catch (Exception e) {
-            log.error("处理消息 {} 过程中发生异常: {}", message.getId(), e.getMessage());
+        } catch (ValidationException e) {
+            log.error("处理消息 {} 时输入验证失败: {}", message.getId(), e.getMessage());
             message.setStatus(MessageStatus.ERROR.name());
-            message.setProcessResult("处理异常: " + e.getMessage());
+            message.setProcessResult("验证失败: " + e.getMessage());
             message.setErrorMessage(e.getMessage());
-
-            // 添加到失败消息列表
             addToFailedMessages(message, e.getMessage());
-
-            // 抛出业务异常
-            throw new MessageProcessingException("001", "处理消息失败: " + message.getId(), e);
+            throw new MessageProcessingException("001", "消息验证失败: " + message.getId(), e);
+        } catch (RuntimeException e) {
+            log.error("处理消息 {} 时运行时异常: {}", message.getId(), e.getMessage(), e);
+            message.setStatus(MessageStatus.ERROR.name());
+            message.setProcessResult("运行时异常: " + e.getMessage());
+            message.setErrorMessage(e.getMessage());
+            addToFailedMessages(message, e.getMessage());
+            throw new MessageProcessingException("004", "消息处理运行时异常: " + message.getId(), e);
+        } catch (Exception e) {
+            log.error("处理消息 {} 时发生未知异常: {}", message.getId(), e.getMessage(), e);
+            message.setStatus(MessageStatus.ERROR.name());
+            message.setProcessResult("未知异常: " + e.getMessage());
+            message.setErrorMessage(e.getMessage());
+            addToFailedMessages(message, e.getMessage());
+            throw new MessageProcessingException("005", "消息处理未知异常: " + message.getId(), e);
         }
     }
 
@@ -205,14 +218,29 @@ public class MessageProcessService implements MessageProcessPort {
      */
     @Async
     public CompletableFuture<Message> processMessageAsync(Message message) {
-
         try {
             Message result = processMessage(message);
             return CompletableFuture.completedFuture(result);
-        } catch (Exception e) {
+        } catch (MessageProcessingException e) {
+            // 直接传递已经包装好的MessageProcessingException
+            CompletableFuture<Message> future = new CompletableFuture<>();
+            future.completeExceptionally(e);
+            return future;
+        } catch (ValidationException e) {
             CompletableFuture<Message> future = new CompletableFuture<>();
             future.completeExceptionally(
-                new MessageProcessingException("002", "异步处理消息失败: " + message.getId(), e));
+                new MessageProcessingException("V001", "异步处理消息验证失败: " + message.getId(), e));
+            return future;
+        } catch (RuntimeException e) {
+            CompletableFuture<Message> future = new CompletableFuture<>();
+            future.completeExceptionally(
+                new MessageProcessingException("R001", "异步处理消息运行时错误: " + message.getId(), e));
+            return future;
+        } catch (Exception e) {
+            // 最后捕获其他未知异常
+            CompletableFuture<Message> future = new CompletableFuture<>();
+            future.completeExceptionally(
+                new MessageProcessingException("E001", "异步处理消息未知错误: " + message.getId(), e));
             return future;
         }
     }

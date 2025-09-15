@@ -8,11 +8,14 @@ import com.hl7.client.infrastructure.adapter.DeviceAdapter;
 import com.hl7.client.infrastructure.adapter.network.MessageHandlerDelegate;
 import com.hl7.client.infrastructure.adapter.network.message.MessageCompletionStrategyManager;
 import com.hl7.client.infrastructure.util.SnowflakeIdGenerator;
+import com.hl7.client.infrastructure.util.OptimizedBufferManager;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+
+import javax.annotation.PostConstruct;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
@@ -38,7 +41,7 @@ public abstract class AbstractCommunicationAdapter implements DeviceAdapter {
     protected final BlockingQueue<String> receivedMessages;
 
     @Getter @Setter
-    protected StringBuilder messageBuffer = new StringBuilder();
+    protected StringBuilder messageBuffer;
 
     @Getter
     protected LocalDateTime lastMessageTime = LocalDateTime.now();
@@ -48,6 +51,9 @@ public abstract class AbstractCommunicationAdapter implements DeviceAdapter {
 
     @Autowired
     protected MessageCompletionStrategyManager strategyManager;
+
+    @Autowired
+    protected OptimizedBufferManager bufferManager;
 
     @Value("${" + ApplicationConstants.PropertyKeys.MESSAGE_QUEUE_MAX_SIZE + ":"
         + ApplicationConstants.MessageProcessing.MAX_RECEIVED_QUEUE_SIZE + "}")
@@ -70,6 +76,28 @@ public abstract class AbstractCommunicationAdapter implements DeviceAdapter {
         // 使用有界队列，防止内存溢出
         this.receivedMessages = new LinkedBlockingQueue<>(
             ApplicationConstants.MessageProcessing.MAX_RECEIVED_QUEUE_SIZE);
+
+        // 初始化消息缓冲区，使用简单的StringBuilder（依赖注入完成后会被替换）
+        this.messageBuffer = new StringBuilder(4096);
+    }
+
+    /**
+     * 依赖注入完成后的初始化
+     */
+    @PostConstruct
+    private void postConstruct() {
+        initializeMessageBuffer();
+    }
+
+    /**
+     * 初始化消息缓冲区
+     * 使用OptimizedBufferManager管理缓冲区
+     */
+    private void initializeMessageBuffer() {
+        if (bufferManager != null) {
+            // 使用缓冲区管理器借用缓冲区
+            this.messageBuffer = bufferManager.borrowBuffer();
+        }
     }
 
     /**
@@ -237,9 +265,15 @@ public abstract class AbstractCommunicationAdapter implements DeviceAdapter {
 
     /**
      * 重置缓冲区
+     * 使用OptimizedBufferManager管理缓冲区重用
      */
     private void resetBuffer() {
-        messageBuffer.setLength(0);
+        if (messageBuffer != null) {
+            // 归还当前缓冲区到池中
+            bufferManager.returnBuffer(messageBuffer);
+            // 借用新的缓冲区
+            messageBuffer = bufferManager.borrowBuffer();
+        }
     }
 
     /**

@@ -2,6 +2,8 @@ package com.hl7.client.infrastructure.adapter.network;
 
 import com.hl7.client.domain.model.Device;
 import com.hl7.client.infrastructure.config.CommunicationConfig;
+import com.hl7.client.infrastructure.config.NetworkConfig;
+import com.hl7.client.infrastructure.factory.AdapterType;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.channel.*;
 import io.netty.channel.nio.NioEventLoopGroup;
@@ -22,6 +24,8 @@ import java.util.concurrent.TimeUnit;
  */
 @Slf4j
 @Component
+@AdapterType(value = {"NETWORK_CLIENT", "TCP_CLIENT"}, priority = 10,
+            description = "Netty TCP客户端适配器，支持TCP客户端连接")
 public class NettySocketAdapter extends AbstractNettyAdapter {
 
     private String host;
@@ -30,6 +34,9 @@ public class NettySocketAdapter extends AbstractNettyAdapter {
 
     @Value("${hl7.netty.auto-process:true}")
     private boolean autoProcessEnabled;
+
+    @Autowired
+    private NetworkConfig networkConfig;
 
     @Autowired
     public NettySocketAdapter() {
@@ -102,9 +109,11 @@ public class NettySocketAdapter extends AbstractNettyAdapter {
             Bootstrap bootstrap = new Bootstrap();
             bootstrap.group(group)
                     .channel(NioSocketChannel.class)
-                    .option(ChannelOption.TCP_NODELAY, true)
-                    .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5000) // 5秒连接超时
-                    .option(ChannelOption.SO_KEEPALIVE, true) // 启用TCP keepalive
+                    .option(ChannelOption.TCP_NODELAY, networkConfig.isTcpNoDelay())
+                    .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, networkConfig.getConnectTimeoutMs())
+                    .option(ChannelOption.SO_KEEPALIVE, networkConfig.isKeepAlive())
+                    .option(ChannelOption.SO_RCVBUF, networkConfig.getReceiveBufferSize())
+                    .option(ChannelOption.SO_SNDBUF, networkConfig.getSendBufferSize())
                     .handler(new ChannelInitializer<SocketChannel>() {
                         @Override
                         protected void initChannel(SocketChannel ch) {
@@ -122,7 +131,7 @@ public class NettySocketAdapter extends AbstractNettyAdapter {
                     });
 
             // 添加重试逻辑
-            int maxRetries = 3;
+            int maxRetries = networkConfig.getMaxRetries();
             int retryCount = 0;
             boolean connected = false;
             Exception lastException = null;
@@ -146,7 +155,7 @@ public class NettySocketAdapter extends AbstractNettyAdapter {
 
                         // 重试前等待
                         if (retryCount < maxRetries) {
-                            Thread.sleep(1000); // 等待1秒后重试
+                            Thread.sleep(networkConfig.getRetryIntervalMs());
                         }
                     }
                 } catch (Exception e) {
@@ -157,7 +166,7 @@ public class NettySocketAdapter extends AbstractNettyAdapter {
                     // 重试前等待
                     if (retryCount < maxRetries) {
                         try {
-                            Thread.sleep(1000); // 等待1秒后重试
+                            Thread.sleep(networkConfig.getRetryIntervalMs());
                         } catch (InterruptedException ie) {
                             Thread.currentThread().interrupt();
                             break;
